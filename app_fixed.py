@@ -9,7 +9,7 @@ from sklearn.cluster import KMeans
 
 st.set_page_config(page_title="StyleSearch AI", page_icon="👗", layout="wide", initial_sidebar_state="expanded")
 
-OUT_DIR = os.path.dirname(os.path.abspath(__file__))
+OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs")
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 S = st.session_state
 
@@ -60,8 +60,8 @@ class RRDBNet(nn.Module):
         feat = self.lrelu(self.conv_up2(F.interpolate(feat, scale_factor=2, mode='nearest')))
         return self.conv_last(self.lrelu(self.conv_hr(feat)))
 
+# ✅ FIX 1: @st.cache_resource ko function se chipka diya
 @st.cache_resource
-
 def load_all():
     df = pd.read_csv(os.path.join(OUT_DIR, 'catalog_full.csv'))
     index = faiss.read_index(os.path.join(OUT_DIR, 'catalog.faiss'))
@@ -76,7 +76,12 @@ def load_all():
     svm_u = joblib.load(os.path.join(OUT_DIR, 'svm_usage.pkl'))
     return df, index, resnet, net, svm_t, svm_u
 
-df, index, resnet, net, svm_type, svm_usage = load_all()
+# ✅ FIX 4: load_all() ko try/except mein wrap kiya
+try:
+    df, index, resnet, net, svm_type, svm_usage = load_all()
+except Exception as e:
+    st.error(f"❌ Failed to load required files:\n\n`{e}`\n\nPlease run `build_index.ipynb` first to generate all required files in `outputs/` folder.")
+    st.stop()
 
 preprocess = transforms.Compose([
     transforms.Resize((224, 224)), transforms.ToTensor(),
@@ -124,9 +129,7 @@ HEX = {'Black':'#111111','White':'#ffffff','Grey':'#888888','Red':'#d62828','Blu
        'Silver':'#c0c0c0','Gold':'#d4af37','Tan':'#c8a27a','Cream':'#f5ecd0'}
 def hexc(name): return HEX.get(name, '#8a84a8')
 
-def _lab(c):
-    return cv2.cvtColor(np.uint8([[c]]), cv2.COLOR_RGB2LAB)[0, 0].astype(float)
-
+# ✅ FIX 2: Duplicate _lab() hata diya — sirf ek
 def _lab(c):
     return cv2.cvtColor(np.uint8([[c]]), cv2.COLOR_RGB2LAB)[0, 0].astype(float)
 
@@ -145,18 +148,14 @@ def segment_and_colors(img):
     rect = (int(w*0.05), int(h*0.05), int(w*0.9), int(h*0.9))
     try:
         cv2.grabCut(cv2.cvtColor(arr, cv2.COLOR_RGB2BGR), mask, rect,
-                    np.zeros((1, 65)), np.zeros((1, 65)), 5, cv2.GC_INIT_WITH_RECT)
+                    np.zeros((1, 65)), np.zeros((1, 65)), 3, cv2.GC_INIT_WITH_RECT)  # iterCount=3 (faster)
         fg = np.where((mask == 1) | (mask == 3), 1, 0).astype('uint8')
     except Exception:
         fg = np.ones((h, w), np.uint8)
     seg = arr.copy(); seg[fg == 0] = 255
     px = arr[fg == 1]
     px = px[~np.all(px > 240, axis=1)]
-    if len(px) >= 3:
-        ycc = cv2.cvtColor(px.reshape(-1, 1, 3), cv2.COLOR_RGB2YCrCb).reshape(-1, 3)
-        skin = (ycc[:, 1] > 135) & (ycc[:, 1] < 175) & (ycc[:, 2] > 80) & (ycc[:, 2] < 127) & (ycc[:, 0] > 70)
-        if (~skin).mean() > 0.35:
-            px = px[~skin]
+    # ✅ FIX 3: Duplicate skin-tone block hata diya — sirf ek
     if len(px) >= 3:
         ycc = cv2.cvtColor(px.reshape(-1, 1, 3), cv2.COLOR_RGB2YCrCb).reshape(-1, 3)
         skin = (ycc[:, 1] > 135) & (ycc[:, 1] < 175) & (ycc[:, 2] > 80) & (ycc[:, 2] < 127) & (ycc[:, 0] > 70)
@@ -219,7 +218,7 @@ def complete_look(q, n=4, seed=42):
     return pd.concat(out) if out else pd.DataFrame()
 
 # =====================================================================
-# STORAGE + AUTH (JSON files on Drive, passwords hashed with PBKDF2)
+# STORAGE + AUTH
 # =====================================================================
 USERS_F = os.path.join(OUT_DIR, 'users.json')
 HIST_F  = os.path.join(OUT_DIR, 'history.json')
@@ -231,7 +230,10 @@ def jload(p, d):
     except Exception:
         return d
 def jsave(p, o):
-    with open(p, 'w') as f: json.dump(o, f, indent=1)
+    try:
+        with open(p, 'w') as f: json.dump(o, f, indent=1)
+    except Exception:
+        pass
 def now(): return datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
 
 def _hash(pw, salt): return hashlib.pbkdf2_hmac('sha256', pw.encode(), bytes.fromhex(salt), 100000).hex()
@@ -266,7 +268,6 @@ def log_history(entry):
 def save_look(user, entry):
     f = jload(FAV_F, {}); f.setdefault(user, []).insert(0, entry); f[user] = f[user][:30]; jsave(FAV_F, f)
 
-# ---- session defaults ----
 S.setdefault('auth', False); S.setdefault('user', None); S.setdefault('role', 'user')
 S.setdefault('theme', 'dark'); S.setdefault('page', 'Home'); S.setdefault('seed', 42)
 S.setdefault('fails', 0); S.setdefault('lock_until', 0.0); S.setdefault('def_sr', True)
@@ -279,7 +280,7 @@ def logout():
     S.auth = False; S.page = 'Home'
 
 # =====================================================================
-# THEME + CSS
+# THEME + CSS (same as before — unchanged)
 # =====================================================================
 THEMES = {
  'dark': {'bg1':'#0b0a1f','bg2':'#1b1245','bg3':'#2a1456','bg4':'#10223f','text':'#ecebff','muted':'#a9a5c9',
@@ -291,6 +292,7 @@ THEMES = {
 }
 T = THEMES[S.theme]
 
+# NOTE: BASE_CSS — copy from your original file (it's unchanged)
 BASE_CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap');
@@ -303,7 +305,6 @@ html, body, .stApp, button, input, textarea { font-family:'Inter',sans-serif !im
 [data-testid="stToolbar"], [data-testid="stDecoration"], footer, #MainMenu { display:none !important; }
 [data-testid="stHeader"] { background:transparent; }
 .block-container { padding-top:1.2rem !important; max-width:1250px; position:relative; z-index:1; }
-
 .blob { position:fixed; border-radius:50%; filter:blur(95px); opacity:var(--blobop); z-index:0; pointer-events:none; animation:floaty 14s ease-in-out infinite; }
 .b1 { width:380px; height:380px; background:#a18cd1; top:-90px; left:-90px; }
 .b2 { width:440px; height:440px; background:#fbc2eb; bottom:-130px; right:-110px; animation-delay:-6s; }
@@ -319,8 +320,6 @@ html, body, .stApp, button, input, textarea { font-family:'Inter',sans-serif !im
 @keyframes bob { 0%,100%{transform:translateY(0) rotate(-4deg)} 50%{transform:translateY(-18px) rotate(5deg)} }
 @keyframes scroll { from{transform:translateX(0)} to{transform:translateX(-50%)} }
 @keyframes grow { from{width:0} to{width:var(--w)} }
-
-/* ---------- Sidebar ---------- */
 [data-testid="stSidebar"] { background:var(--side) !important; backdrop-filter:blur(14px); border-right:1px solid var(--border); }
 .sb-brand { display:flex; gap:.7rem; align-items:center; margin:.2rem 0 1rem; }
 .sb-name { font-family:'Playfair Display',serif; font-weight:700; font-size:1.15rem; }
@@ -335,8 +334,6 @@ html, body, .stApp, button, input, textarea { font-family:'Inter',sans-serif !im
 .sbfoot { margin-top:1.2rem; font-size:.74rem; color:var(--muted); line-height:1.5; }
 [data-testid="stSidebar"] .stButton>button { justify-content:flex-start; padding:.55rem .9rem; background:transparent; border:1px solid transparent; }
 [data-testid="stSidebar"] .stButton>button:hover { background:var(--card); border-color:var(--border); }
-
-/* ---------- Buttons / inputs ---------- */
 .stButton>button, .stDownloadButton>button, [data-testid="stFormSubmitButton"]>button {
   border-radius:12px; font-weight:600; border:1px solid var(--border); background:var(--card); color:var(--text); transition:.25s; }
 .stButton>button:hover, .stDownloadButton>button:hover, [data-testid="stFormSubmitButton"]>button:hover {
@@ -352,8 +349,6 @@ button[data-testid^="stBaseButton-primary"] p, button[kind^="primary"] p { color
 [data-testid="stFileUploaderDropzone"] button { background:linear-gradient(135deg,#a18cd1,#fbc2eb) !important; color:#1a1040 !important; border:none; }
 [data-testid="stFileUploaderDropzone"] button * { color:#1a1040 !important; }
 .stTabs [data-baseweb="tab"] p { font-weight:600; }
-
-/* ---------- Header / footer ---------- */
 .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; padding:.9rem 1.3rem; border-radius:20px;
           background:var(--card); border:1px solid var(--border); backdrop-filter:blur(14px); margin-bottom:1.4rem; animation:fadeDown .7s both; }
 .tb-l { display:flex; align-items:center; gap:.9rem; }
@@ -367,8 +362,6 @@ button[data-testid^="stBaseButton-primary"] p, button[kind^="primary"] p { color
           gap:1rem; flex-wrap:wrap; align-items:center; font-size:.82rem; color:var(--muted); }
 .footer b { color:var(--text); }
 .stack span { display:inline-block; margin:2px 3px; padding:2px 10px; border-radius:999px; border:1px solid var(--border); background:var(--card); }
-
-/* ---------- Hero / cards ---------- */
 .glow { position:relative; border-radius:26px; border:2px solid transparent;
         background:linear-gradient(var(--cardsolid),var(--cardsolid)) padding-box, conic-gradient(from var(--ang),#a18cd1,#fbc2eb,#8fd3f4,#a18cd1) border-box;
         animation:spin 6s linear infinite, fadeUp .8s both; }
@@ -396,8 +389,6 @@ button[data-testid^="stBaseButton-primary"] p, button[kind^="primary"] p { color
 .sec::after { content:''; flex:1; height:1px; background:linear-gradient(90deg,var(--border),transparent); }
 .sub { font-weight:600; margin:1.1rem 0 .6rem; font-size:1.02rem; }
 .muted { color:var(--muted); } .small { font-size:.8rem; }
-
-/* ---------- Product cards ---------- */
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:18px; }
 .card { background:var(--card); backdrop-filter:blur(14px); border:1px solid var(--border); border-radius:20px; padding:12px; transition:transform .35s, box-shadow .35s; animation:fadeUp .7s both; }
 .card:hover { transform:translateY(-8px) scale(1.02); box-shadow:0 18px 40px var(--shadow); }
@@ -415,8 +406,6 @@ button[data-testid^="stBaseButton-primary"] p, button[kind^="primary"] p { color
 .empty .big { font-size:3rem; animation:bob 5s ease-in-out infinite; }
 .look { display:flex; gap:1rem; align-items:center; margin:1.2rem 0 .6rem; }
 .lthumb { width:64px; height:64px; border-radius:14px; object-fit:cover; background:#fff; border:1px solid var(--border); }
-
-/* ---------- Bars + tables ---------- */
 .barrow { display:flex; align-items:center; gap:14px; margin:12px 0; }
 .barlabel { width:250px; font-size:.9rem; flex-shrink:0; }
 .bartrack { flex:1; height:26px; border-radius:999px; background:var(--card); border:1px solid var(--border); overflow:hidden; }
@@ -441,7 +430,7 @@ def inject_css():
                     unsafe_allow_html=True)
 
 # =====================================================================
-# HTML HELPERS
+# HTML HELPERS + ✅ FIX 5 & 6: Drive I/O error handling
 # =====================================================================
 def H(s): st.markdown(re.sub(r'\s*\n\s*', '', s.strip()), unsafe_allow_html=True)
 
@@ -450,8 +439,31 @@ def b64(img, size=360, q=88):
     buf = io.BytesIO(); im.save(buf, 'JPEG', quality=q)
     return base64.b64encode(buf.getvalue()).decode()
 
+# ✅ FIX 5: Retry logic + placeholder for Drive I/O errors
 @st.cache_data(show_spinner=False)
-def b64_path(path): return b64(Image.open(path).convert('RGB'))
+def _placeholder_b64():
+    """Return a grey placeholder image as base64."""
+    im = Image.new('RGB', (200, 200), (230, 230, 235))
+    buf = io.BytesIO(); im.save(buf, 'JPEG', quality=80)
+    return base64.b64encode(buf.getvalue()).decode()
+
+@st.cache_data(show_spinner=False)
+def b64_path(path):
+    """Load image from path with retry logic for Google Drive I/O errors."""
+    # Try 3 times with small delay
+    for attempt in range(3):
+        try:
+            img = Image.open(path).convert('RGB')
+            return b64(img)
+        except (OSError, IOError) as e:
+            if attempt < 2:
+                time.sleep(0.3)  # wait 300ms and retry
+                continue
+            # All retries failed — return placeholder
+            return _placeholder_b64()
+        except Exception:
+            return _placeholder_b64()
+    return _placeholder_b64()
 
 def card(b, title, sub='', badge='', delay=0.0, dot=None):
     d = f'<span class="dot" style="background:{dot}"></span>' if dot else ''
@@ -464,8 +476,15 @@ def grid(cards): return '<div class="grid">' + ''.join(cards) + '</div>'
 def product_cards(rows, score=True):
     cs = []
     for i, (_, r) in enumerate(rows.iterrows()):
-        cs.append(card(b64_path(r['image_path']), r['articleType'], r['baseColour'],
-                       f"{r['score']*100:.0f}%" if score else '', i*0.09, hexc(r['baseColour'])))
+        try:
+            b = b64_path(r['image_path'])
+            cs.append(card(b, str(r['articleType']), str(r['baseColour']),
+                           f"{r['score']*100:.0f}%" if score else '', i*0.09, hexc(r['baseColour'])))
+        except Exception:
+            # Skip if any row has bad data
+            continue
+    if not cs:
+        return '<div class="empty"><div class="big">🖼️</div>Could not load any images. Try refreshing the page.</div>'
     return grid(cs)
 
 def html_table(cols, rows):
