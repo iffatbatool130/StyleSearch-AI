@@ -1,0 +1,10 @@
+streamlit
+torch
+torchvision
+faiss-cpu
+pandas
+numpy
+Pillow
+scikit-learn
+opencv-python-headless
+joblib
