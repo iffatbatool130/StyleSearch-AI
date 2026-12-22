@@ -9,7 +9,7 @@ from sklearn.cluster import KMeans
 
 st.set_page_config(page_title="StyleSearch AI", page_icon="👗", layout="wide", initial_sidebar_state="expanded")
 
-OUT_DIR = '/content/drive/MyDrive/Fashion_AI_Stylist/outputs'
+OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 S = st.session_state
 
